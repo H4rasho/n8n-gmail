@@ -1,0 +1,56 @@
+{
+  "request": {
+    "source": {
+      "provider": "gmail",
+      "mailbox": "bank-statements-primary",
+      "messageId": "msg_example_20260628_001",
+      "attachmentId": "att_statement_pdf_001",
+      "pdfSha256": "2b5f4d7b89a1d3c4e5f60718293a4b5c6d7e8f90123456789abcdef012345678",
+      "metadata": {
+        "sourceKey": "bank-example-checking",
+        "ingestionAttemptId": "attempt_20260628_001",
+        "retainedPdfPath": "/data/retained-pdfs/2026/06/attempt_20260628_001-statement.pdf",
+        "statementPeriod": "2026-05",
+        "senderDomain": "example-bank.test"
+      }
+    },
+    "targetUserId": "user_example_clerk_001",
+    "movements": [
+      {
+        "transaction_date": "2026-05-03",
+        "amount": 1250.5,
+        "movement_type_id": 1,
+        "name": "Payroll Deposit",
+        "category_id": null,
+        "fingerprint": "0d15f34b0fae6d5f4d92fbe930d1a3f7c8e941dc2d3cb7b7b7e58e4fdd4a5c10"
+      },
+      {
+        "transaction_date": "2026-05-04",
+        "amount": 87.42,
+        "movement_type_id": 3,
+        "name": "Grocery Store Purchase",
+        "category_id": 410,
+        "fingerprint": "7c8bce2d66afee52fe4b0a1f61e0d924f4f65e13f7b7db5d2be8fe19bb8aa702"
+      }
+    ]
+  },
+  "response": {
+    "importBatchId": "import_batch_20260628_001",
+    "receivedMovementCount": 2,
+    "insertedCount": 1,
+    "skippedDuplicateCount": 1,
+    "results": [
+      {
+        "fingerprint": "0d15f34b0fae6d5f4d92fbe930d1a3f7c8e941dc2d3cb7b7b7e58e4fdd4a5c10",
+        "status": "inserted",
+        "movementId": "mov_example_001"
+      },
+      {
+        "fingerprint": "7c8bce2d66afee52fe4b0a1f61e0d924f4f65e13f7b7db5d2be8fe19bb8aa702",
+        "status": "skipped_duplicate",
+        "reason": "Duplicate movement for the same user and fingerprint." 
+      }
+    ],
+    "errors": []
+  }
+}

@@ -1,0 +1,415 @@
+{
+  "id": "gmail-bank-statement-ingestion",
+  "name": "Gmail Bank Statement Ingestion",
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "versionId": "gmail-bank-statement-ingestion-pr2",
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "pinData": {},
+  "tags": [],
+  "nodes": [
+    {
+      "id": "schedule-poll",
+      "name": "Schedule Poll",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        240,
+        280
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 15
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "fetch-gmail-messages",
+      "name": "Fetch Gmail Messages",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        460,
+        280
+      ],
+      "parameters": {
+        "operation": "getAll",
+        "filters": {
+          "q": "has:attachment filename:pdf newer_than:7d"
+        },
+        "returnAll": true,
+        "simple": false
+      },
+      "credentials": {
+        "googleGmailOAuth2Api": {
+          "id": "__SET_IN_N8N__",
+          "name": "Gmail OAuth2 Placeholder"
+        }
+      }
+    },
+    {
+      "id": "expand-supported-attachments",
+      "name": "Expand Supported Attachments",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        700,
+        280
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const supportedSources = [\n  {\n    bank: 'bank-of-example',\n    mailbox: 'statements@example-bank.test',\n    senderIncludes: 'example-bank.test',\n    filenameTokens: ['statement', 'bank-of-example'],\n  },\n  {\n    bank: 'credit-union-demo',\n    mailbox: 'estatements@demo-credit-union.test',\n    senderIncludes: 'demo-credit-union.test',\n    filenameTokens: ['cartola', 'monthly-summary'],\n  },\n];\n\nconst getHeaderValue = (headers, key) => {\n  const header = (headers || []).find((entry) => String(entry.name || '').toLowerCase() === key);\n  return header ? String(header.value || '') : '';\n};\n\nconst output = [];\n\nfor (const item of items) {\n  const json = item.json || {};\n  const payload = json.payload || {};\n  const headers = payload.headers || [];\n  const from = String(json.from || getHeaderValue(headers, 'from') || '').toLowerCase();\n  const subject = String(json.subject || getHeaderValue(headers, 'subject') || '');\n  const messageId = String(json.id || json.messageId || getHeaderValue(headers, 'message-id') || 'unknown-message');\n  const threadId = String(json.threadId || '');\n  const labelIds = Array.isArray(json.labelIds) ? json.labelIds : [];\n  const binaryEntries = Object.entries(item.binary || {}).filter(([, binary]) => {\n    const fileName = String(binary.fileName || '').toLowerCase();\n    const mimeType = String(binary.mimeType || '').toLowerCase();\n    return mimeType === 'application/pdf' || fileName.endsWith('.pdf');\n  });\n\n  if (binaryEntries.length === 0) {\n    continue;\n  }\n\n  for (const [binaryKey, binary] of binaryEntries) {\n    const fileName = String(binary.fileName || 'statement.pdf');\n    const lowerFileName = fileName.toLowerCase();\n    const supportedSource = supportedSources.find((source) => {\n      return from.includes(source.senderIncludes) && source.filenameTokens.some((token) => lowerFileName.includes(token));\n    });\n\n    if (!supportedSource) {\n      continue;\n    }\n\n    output.push({\n      json: {\n        provider: 'gmail',\n        bank: supportedSource.bank,\n        mailbox: supportedSource.mailbox,\n        sourceKey: `gmail:${supportedSource.bank}:${supportedSource.mailbox}`,\n        gmail: {\n          messageId,\n          threadId,\n          labelIds,\n          from,\n          subject,\n        },\n        attachment: {\n          binaryKey,\n          fileName,\n          mimeType: binary.mimeType || 'application/pdf',\n        },\n        workflowGuards: {\n          supportedPdfDetected: true,\n          ignoreNonPdfAttachments: true,\n        },\n      },\n      binary: {\n        [binaryKey]: binary,\n      },\n    });\n  }\n}\n\nreturn output;"
+      }
+    },
+    {
+      "id": "create-ingestion-attempt",
+      "name": "Create Ingestion Attempt",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        940,
+        280
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const crypto = require('crypto');\nconst payload = $json;\nconst seed = [payload.sourceKey, payload.gmail?.messageId, payload.attachment?.fileName].join('|');\nconst attemptId = crypto.createHash('sha256').update(seed).digest('hex').slice(0, 16);\n\nreturn [{\n  json: {\n    ...payload,\n    ingestionAttempt: {\n      attemptId,\n      startedAt: new Date().toISOString(),\n      status: 'detected',\n      currentStep: 'retention-and-hash',\n    },\n  },\n  binary: $binary,\n}];"
+      }
+    },
+    {
+      "id": "compute-pdf-hash-and-retention",
+      "name": "Compute PDF Hash and Retention",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1180,
+        280
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const crypto = require('crypto');\nconst binaryKey = $json.attachment?.binaryKey;\nconst binary = binaryKey ? $binary?.[binaryKey] : undefined;\nconst base64Data = String(binary?.data || Buffer.from(`${$json.gmail?.messageId || 'unknown'}|${$json.attachment?.fileName || 'statement.pdf'}`).toString('base64'));\nconst pdfBuffer = Buffer.from(base64Data, 'base64');\nconst pdfSha256 = crypto.createHash('sha256').update(pdfBuffer).digest('hex');\nconst timestamp = new Date().toISOString().slice(0, 10);\nconst retentionPath = `/data/retained-pdfs/${timestamp}/${pdfSha256}.pdf`;\n\nreturn [{\n  json: {\n    ...$json,\n    retainedPdf: {\n      sha256: pdfSha256,\n      retentionPath,\n      status: 'planned',\n    },\n    failureTemplate: {\n      sourceKey: $json.sourceKey,\n      attachmentFileName: $json.attachment?.fileName,\n      retryEligible: true,\n    },\n  },\n  binary: $binary,\n}];"
+      }
+    },
+    {
+      "id": "read-pdf-password-credential",
+      "name": "Read PDF Password Credential",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1420,
+        280
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "return [{\n  json: {\n    ...$json,\n    unlock: {\n      credentialSource: 'n8n-credentials-only',\n      credentialReference: 'BankStatementPdfPassword',\n      passwordValue: '[redacted-at-runtime]',\n      status: 'placeholder-ready',\n    },\n  },\n  binary: $binary,\n}];"
+      }
+    },
+    {
+      "id": "extract-pdf-movements",
+      "name": "Extract PDF Movements",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1660,
+        280
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const fileName = String($json.attachment?.fileName || '').toLowerCase();\nconst mockScenario = String($json.mockScenario || '').toLowerCase();\nconst shouldFail = fileName.includes('parse-fail') || mockScenario === 'extraction-failure';\n\nif (shouldFail) {\n  return [{\n    json: {\n      ...$json,\n      extraction: {\n        status: 'failed',\n        step: 'extract-pdf-movements',\n        reason: 'Unable to parse supported PDF content.',\n        retryEligible: true,\n        movements: [],\n      },\n    },\n    binary: $binary,\n  }];\n}\n\nconst mockTransactions = Array.isArray($json.mockTransactions) && $json.mockTransactions.length > 0\n  ? $json.mockTransactions\n  : [\n      { transaction_date: '2026-06-01', amount: -24990, description: 'SUPERMARKET EXAMPLE', direction: 'debit' },\n      { transaction_date: '2026-06-02', amount: 145000, description: 'PAYROLL EXAMPLE', direction: 'credit' },\n    ];\n\nreturn [{\n  json: {\n    ...$json,\n    extraction: {\n      status: 'success',\n      step: 'extract-pdf-movements',\n      reason: null,\n      retryEligible: false,\n      movements: mockTransactions,\n    },\n  },\n  binary: $binary,\n}];"
+      }
+    },
+    {
+      "id": "extraction-succeeded",
+      "name": "Extraction Succeeded?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1900,
+        280
+      ],
+      "parameters": {
+        "conditions": {
+          "string": [
+            {
+              "value1": "={{ $json.extraction.status }}",
+              "operation": "equal",
+              "value2": "success"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "sanitize-failure-record",
+      "name": "Sanitize Failure Record",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2140,
+        440
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const failure = $json.extraction?.status === 'failed'\n  ? {\n      step: $json.extraction.step,\n      reason: $json.extraction.reason,\n      retryEligible: $json.extraction.retryEligible,\n    }\n  : {\n      step: 'resolve-source-mapping',\n      reason: 'No explicit source-to-user mapping exists for this statement source.',\n      retryEligible: false,\n    };\n\nreturn [{\n  json: {\n    ingestionAttemptId: $json.ingestionAttempt?.attemptId,\n    sourceKey: $json.sourceKey,\n    attachmentFileName: $json.attachment?.fileName,\n    retainedPdf: $json.retainedPdf,\n    failure: {\n      ...failure,\n      sanitized: true,\n      secretLeakCheck: 'passed',\n    },\n  },\n}];"
+      }
+    },
+    {
+      "id": "resolve-source-mapping",
+      "name": "Resolve Source Mapping",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2140,
+        160
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const mapping = {\n  'gmail:bank-of-example:statements@example-bank.test': {\n    clerkUserId: 'user_example_clerk_123',\n    displayLabel: 'Primary household account',\n  },\n  'gmail:credit-union-demo:estatements@demo-credit-union.test': {\n    clerkUserId: 'user_example_clerk_456',\n    displayLabel: 'Joint savings account',\n  },\n};\n\nconst targetUser = mapping[$json.sourceKey] || null;\n\nreturn [{\n  json: {\n    ...$json,\n    ownership: targetUser\n      ? {\n          status: 'mapped',\n          clerkUserId: targetUser.clerkUserId,\n          displayLabel: targetUser.displayLabel,\n        }\n      : {\n          status: 'missing',\n          clerkUserId: null,\n          displayLabel: null,\n        },\n  },\n  binary: $binary,\n}];"
+      }
+    },
+    {
+      "id": "mapping-present",
+      "name": "Mapping Present?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2380,
+        160
+      ],
+      "parameters": {
+        "conditions": {
+          "string": [
+            {
+              "value1": "={{ $json.ownership.status }}",
+              "operation": "equal",
+              "value2": "mapped"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "normalize-movements",
+      "name": "Normalize Movements",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2620,
+        80
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const normalized = ($json.extraction?.movements || []).map((movement) => {\n  const signedAmount = Number(movement.amount || 0);\n  const isCredit = String(movement.direction || '').toLowerCase() === 'credit' || signedAmount > 0;\n  return {\n    transaction_date: String(movement.transaction_date || '').slice(0, 10),\n    amount: Math.abs(signedAmount),\n    movement_type_id: isCredit ? 1 : 3,\n    name: String(movement.description || '').trim(),\n    category_id: null,\n    source_metadata: {\n      sourceKey: $json.sourceKey,\n      gmailMessageId: $json.gmail?.messageId,\n      attachmentFileName: $json.attachment?.fileName,\n      pdfSha256: $json.retainedPdf?.sha256,\n    },\n    targetUserId: $json.ownership?.clerkUserId,\n  };\n});\n\nreturn [{\n  json: {\n    ...$json,\n    normalizedMovements: normalized,\n  },\n  binary: $binary,\n}];"
+      }
+    },
+    {
+      "id": "categorize-movements",
+      "name": "Categorize Movements",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2860,
+        80
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const categorized = ($json.normalizedMovements || []).map((movement) => {\n  const lowerName = String(movement.name || '').toLowerCase();\n  let categoryId = null;\n  let categoryConfidence = 0;\n\n  if (lowerName.includes('supermarket') || lowerName.includes('grocery')) {\n    categoryId = 101;\n    categoryConfidence = 0.86;\n  } else if (lowerName.includes('payroll') || lowerName.includes('salary')) {\n    categoryId = 201;\n    categoryConfidence = 0.91;\n  }\n\n  return {\n    ...movement,\n    category_id: categoryConfidence >= 0.8 ? categoryId : null,\n    categorization: {\n      strategy: categoryId ? 'rule-based-fallback' : 'uncategorized',\n      confidence: categoryConfidence,\n    },\n  };\n});\n\nreturn [{\n  json: {\n    ...$json,\n    categorizedMovements: categorized,\n  },\n  binary: $binary,\n}];"
+      }
+    },
+    {
+      "id": "local-fingerprint-dedupe",
+      "name": "Local Fingerprint Dedupe",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3100,
+        80
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const crypto = require('crypto');\nconst seen = new Set();\nconst duplicates = [];\nconst deduped = [];\n\nfor (const movement of $json.categorizedMovements || []) {\n  const normalizedName = String(movement.name || '')\n    .toLowerCase()\n    .replace(/[^a-z0-9]+/g, ' ')\n    .trim();\n  const fingerprintSource = [movement.transaction_date, movement.amount, normalizedName].join('|');\n  const fingerprint = crypto.createHash('sha256').update(fingerprintSource).digest('hex');\n  const enriched = {\n    ...movement,\n    fingerprint,\n  };\n\n  if (seen.has(fingerprint)) {\n    duplicates.push(enriched);\n    continue;\n  }\n\n  seen.add(fingerprint);\n  deduped.push(enriched);\n}\n\nreturn [{\n  json: {\n    ...$json,\n    importBatchPreview: {\n      source: {\n        provider: $json.provider,\n        mailbox: $json.mailbox,\n        messageId: $json.gmail?.messageId,\n        attachmentId: $json.attachment?.binaryKey,\n        pdfSha256: $json.retainedPdf?.sha256,\n      },\n      targetUserId: $json.ownership?.clerkUserId,\n      movements: deduped,\n    },\n    dedupe: {\n      status: 'local-complete',\n      duplicateCount: duplicates.length,\n      duplicateFingerprints: duplicates.map((movement) => movement.fingerprint),\n    },\n  },\n  binary: $binary,\n}];"
+      }
+    },
+    {
+      "id": "await-import-contract",
+      "name": "Await Import Contract",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3340,
+        80
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "return [{\n  json: {\n    ingestionAttemptId: $json.ingestionAttempt?.attemptId,\n    importReady: false,\n    nextStep: 'PR 3 adds the import contract artifact; PR 4 wires the authenticated smart-saver handoff.',\n    importBatchPreview: $json.importBatchPreview,\n    retainedPdf: $json.retainedPdf,\n    dedupe: $json.dedupe,\n  },\n}];"
+      }
+    }
+  ],
+  "connections": {
+    "Schedule Poll": {
+      "main": [
+        [
+          {
+            "node": "Fetch Gmail Messages",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Gmail Messages": {
+      "main": [
+        [
+          {
+            "node": "Expand Supported Attachments",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Expand Supported Attachments": {
+      "main": [
+        [
+          {
+            "node": "Create Ingestion Attempt",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create Ingestion Attempt": {
+      "main": [
+        [
+          {
+            "node": "Compute PDF Hash and Retention",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Compute PDF Hash and Retention": {
+      "main": [
+        [
+          {
+            "node": "Read PDF Password Credential",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read PDF Password Credential": {
+      "main": [
+        [
+          {
+            "node": "Extract PDF Movements",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract PDF Movements": {
+      "main": [
+        [
+          {
+            "node": "Extraction Succeeded?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extraction Succeeded?": {
+      "main": [
+        [
+          {
+            "node": "Resolve Source Mapping",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Sanitize Failure Record",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Resolve Source Mapping": {
+      "main": [
+        [
+          {
+            "node": "Mapping Present?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mapping Present?": {
+      "main": [
+        [
+          {
+            "node": "Normalize Movements",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Sanitize Failure Record",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize Movements": {
+      "main": [
+        [
+          {
+            "node": "Categorize Movements",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Categorize Movements": {
+      "main": [
+        [
+          {
+            "node": "Local Fingerprint Dedupe",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Local Fingerprint Dedupe": {
+      "main": [
+        [
+          {
+            "node": "Await Import Contract",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  }
+}

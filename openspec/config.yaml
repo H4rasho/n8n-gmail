@@ -1,0 +1,57 @@
+schema: spec-driven
+project: n8n-gmail
+context: |
+  Workspace is empty; no application files are present yet.
+  Intended product: n8n workflow project for Gmail bank statements/cartolas.
+  Core flow: ingest attachments, extract data with AI, persist to a database.
+  No existing architecture, conventions, or code style were detected.
+  No test runner, coverage tool, linter, type checker, or formatter were detected.
+  Strict TDD is disabled because no test runner exists yet.
+  Persistence mode: OpenSpec with supplemental Engram context.
+strict_tdd: false
+testing:
+  detected: "2026-06-28"
+  test_runner:
+    available: false
+    command: ""
+    framework: none
+  test_layers:
+    unit:
+      available: false
+      tool: "—"
+    integration:
+      available: false
+      tool: "—"
+    e2e:
+      available: false
+      tool: "—"
+  coverage:
+    available: false
+    command: "—"
+  quality_tools:
+    linter:
+      available: false
+      command: "—"
+    type_checker:
+      available: false
+      command: "—"
+    formatter:
+      available: false
+      command: "—"
+rules:
+  proposal:
+    - Include rollback notes for risky changes.
+  specs:
+    - Use Given/When/Then scenarios.
+    - Use RFC 2119 keywords (MUST, SHALL, SHOULD, MAY).
+  design:
+    - Document architecture decisions and rationale.
+  tasks:
+    - Keep tasks small enough for one session.
+    - Group tasks by phase.
+  apply:
+    - Follow existing code patterns when code exists.
+  verify:
+    - Add test and validation commands when they exist.
+  archive:
+    - Warn before merging destructive deltas.

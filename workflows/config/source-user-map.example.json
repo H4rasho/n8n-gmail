@@ -1,0 +1,49 @@
+{
+  "$schema": "https://example.invalid/schemas/source-user-map.schema.json",
+  "_metadata": {
+    "purpose": "Example-only source-to-user mapping for Gmail bank statement ingestion.",
+    "failClosed": true,
+    "instructions": [
+      "Replace every example identifier before enabling the workflow.",
+      "Keep Clerk user IDs explicit; do not infer ownership from email content.",
+      "If a source is missing from this map, the workflow must stop before import.",
+      "Do not store Gmail OAuth tokens, PDF passwords, AI keys, or import secrets in this file."
+    ]
+  },
+  "sources": [
+    {
+      "sourceKey": "gmail:bank-of-example:statements@example-bank.test",
+      "provider": "gmail",
+      "bank": "bank-of-example",
+      "mailbox": "statements@example-bank.test",
+      "attachmentMatchers": {
+        "filenameIncludes": [
+          "statement",
+          "bank-of-example"
+        ],
+        "from": "no-reply@example-bank.test"
+      },
+      "targetUser": {
+        "clerkUserId": "user_example_clerk_123",
+        "displayLabel": "Primary household account"
+      }
+    },
+    {
+      "sourceKey": "gmail:credit-union-demo:estatements@demo-credit-union.test",
+      "provider": "gmail",
+      "bank": "credit-union-demo",
+      "mailbox": "estatements@demo-credit-union.test",
+      "attachmentMatchers": {
+        "filenameIncludes": [
+          "cartola",
+          "monthly-summary"
+        ],
+        "from": "secure-delivery@demo-credit-union.test"
+      },
+      "targetUser": {
+        "clerkUserId": "user_example_clerk_456",
+        "displayLabel": "Joint savings account"
+      }
+    }
+  ]
+}
